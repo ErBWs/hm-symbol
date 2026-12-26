@@ -7,6 +7,8 @@ import {
 import {
   DEFAULT_FONT_PATH,
   DEFAULT_OUTPUT_PATH,
+  DEFAULT_WOFF2_PATH,
+  buildWoff2,
   extractSymbols,
   sha256Hex,
 } from "./extract-symbols.ts"
@@ -148,6 +150,9 @@ async function main(): Promise<void> {
     if (forceExtract || !existsSync(DEFAULT_OUTPUT_PATH)) {
       extractSymbols({ sha256: localDigest ?? undefined })
     }
+    if (forceExtract || !existsSync(DEFAULT_WOFF2_PATH)) {
+      await buildWoff2()
+    }
     return
   }
 
@@ -181,6 +186,7 @@ async function main(): Promise<void> {
   )
 
   const payload = extractSymbols({ sha256: actualDigest })
+  await buildWoff2()
   writeGithubOutput("updated", "true")
   writeGithubOutput("sha256", actualDigest)
   writeGithubOutput("count", String(payload.count))

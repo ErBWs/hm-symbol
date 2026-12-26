@@ -2,9 +2,11 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import opentype from "opentype.js"
+import { compress } from "wawoff2"
 
 const ROOT_DIR = resolve(import.meta.dirname, "..")
 export const DEFAULT_FONT_PATH = resolve(ROOT_DIR, "public/HMSymbolVF.ttf")
+export const DEFAULT_WOFF2_PATH = resolve(ROOT_DIR, "public/HMSymbolVF.woff2")
 export const DEFAULT_OUTPUT_PATH = resolve(ROOT_DIR, "public/symbols.json")
 export const DEFAULT_OVERRIDES_PATH = resolve(ROOT_DIR, "src/overrides.json")
 
@@ -119,6 +121,21 @@ export function extractSymbols({
   return { count: symbols.length, sha256: digest }
 }
 
+export async function buildWoff2(
+  fontPath = DEFAULT_FONT_PATH,
+  woff2Path = DEFAULT_WOFF2_PATH
+): Promise<{ size: number }> {
+  const ttfBuffer = readFileSync(fontPath)
+  const woff2Bytes = await compress(ttfBuffer)
+  writeFileSync(woff2Path, woff2Bytes)
+  const ratio = ((woff2Bytes.length / ttfBuffer.length) * 100).toFixed(1)
+  console.log(
+    `Converted ${fontPath} (${ttfBuffer.length} bytes) -> ${woff2Path} (${woff2Bytes.length} bytes, ${ratio}%)`
+  )
+  return { size: woff2Bytes.length }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   extractSymbols()
+  await buildWoff2()
 }

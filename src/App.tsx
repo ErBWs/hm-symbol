@@ -222,7 +222,9 @@ export function App() {
             <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
             <Input
               ref={searchInputRef}
-              type="search"
+              type="text"
+              inputMode="search"
+              role="searchbox"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value)

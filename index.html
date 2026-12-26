@@ -12,16 +12,18 @@
     />
     <link
       rel="preload"
-      href="./HMSymbolVF.ttf"
+      href="./HMSymbolVF.woff2"
       as="font"
-      type="font/ttf"
+      type="font/woff2"
       crossorigin
     />
     <link rel="preload" href="./symbols.json" as="fetch" crossorigin />
     <style>
       @font-face {
         font-family: "HMSymbolVF";
-        src: url("./HMSymbolVF.ttf") format("truetype");
+        src:
+          url("./HMSymbolVF.woff2") format("woff2"),
+          url("./HMSymbolVF.ttf") format("truetype");
         font-weight: 100 900;
         font-style: normal;
         font-display: swap;
