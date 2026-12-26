@@ -1,0 +1,52 @@
+name: Sync HM Symbol Font
+
+on:
+  schedule:
+    # Run weekly on Monday 00:00 UTC+8 (Sunday 16:00 UTC)
+    - cron: "0 16 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check and sync HMSymbolVF.ttf
+        id: sync
+        run: node scripts/sync-symbols.ts
+
+      - name: Verify build
+        if: steps.sync.outputs.updated == 'true'
+        run: pnpm build
+
+      - name: Commit and push updated font and symbols
+        if: steps.sync.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/HMSymbolVF.ttf public/symbols.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          SHORT_SHA="${{ steps.sync.outputs.sha256 }}"
+          SHORT_SHA="${SHORT_SHA:0:8}"
+          git commit -m "chore(symbols): sync HMSymbolVF.ttf (${SHORT_SHA}, ${{ steps.sync.outputs.count }} symbols)"
+          git push
