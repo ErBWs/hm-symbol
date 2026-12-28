@@ -21,5 +21,5 @@
 
 - `pnpm dev`：启动本地开发服务器
 - `pnpm build`：类型检查并构建静态站点
-- `pnpm extract-symbols`：从 `public/HMSymbolVF.ttf` 和 `src/overrides.json` 生成 `public/symbols.json`
-- `pnpm sync-symbols`：检查上游 AtomGit 仓库是否有新版本 `HMSymbolVF.ttf`，有更新时自动下载校验并重新提取（GitHub Action 每日自动执行）
+- `pnpm extract-symbols`：从上游 `symbol.json` 和 `src/overrides.json` 生成 `public/symbols.json`，并压缩生成 `public/HMSymbolVF.woff2`
+- `pnpm sync-symbols`：检查上游 AtomGit 仓库的 `HMSymbolVF.ttf` 与 `symbol.json` 是否有更新，有更新时自动下载校验并重新生成（GitHub Action 定时自动执行）

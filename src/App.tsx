@@ -72,12 +72,7 @@ export function App() {
         return res.json() as Promise<SymbolEntry[]>
       })
       .then((data) => {
-        setSymbols(
-          data.filter(
-            (item) =>
-              item.unicode_hex !== "U+0020" && item.unicode_hex !== "U+00A0"
-          )
-        )
+        setSymbols(data)
         setLoading(false)
       })
       .catch((err: unknown) => {
@@ -115,11 +110,11 @@ export function App() {
     }
   }, [])
 
-  // Multi-token AND search using Fuse.js substring matching (matches name, aliases, unicode_hex).
+  // Multi-token AND search using Fuse.js substring matching (matches name, aliases, value).
   const fuse = useMemo(
     () =>
       new Fuse(symbols, {
-        keys: ["name", "aliases", "unicode_hex"],
+        keys: ["name", "aliases", "value"],
         threshold: 0,
         ignoreLocation: true,
         includeScore: false,
@@ -132,20 +127,22 @@ export function App() {
     const term = deferredQuery.trim()
     if (!term) return symbols
 
-    const tokens = term.split(/\s+/).filter(Boolean)
+    const tokens = term
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((token) => token.replace(/^u\+/i, "0x"))
     if (tokens.length === 1) {
       return fuse.search(tokens[0]).map((result) => result.item)
     }
 
     const matchedSets = tokens.map(
-      (token) =>
-        new Set(fuse.search(token).map((result) => result.item.unicode_hex))
+      (token) => new Set(fuse.search(token).map((result) => result.item.value))
     )
     const intersection = matchedSets.reduce(
-      (acc, set) => new Set([...acc].filter((hex) => set.has(hex)))
+      (acc, set) => new Set([...acc].filter((value) => set.has(value)))
     )
 
-    return symbols.filter((item) => intersection.has(item.unicode_hex))
+    return symbols.filter((item) => intersection.has(item.value))
   }, [symbols, fuse, deferredQuery])
 
   const hasMore = visibleCount < filteredSymbols.length
@@ -326,9 +323,9 @@ export function App() {
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8">
               {visibleSymbols.map((symbol) => (
                 <SymbolCard
-                  key={symbol.unicode_hex}
+                  key={symbol.value}
                   symbol={symbol}
-                  selected={selectedSymbol?.unicode_hex === symbol.unicode_hex}
+                  selected={selectedSymbol?.value === symbol.value}
                   onSelect={handleSelect}
                 />
               ))}

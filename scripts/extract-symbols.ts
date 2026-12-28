@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
-import opentype from "opentype.js"
 import { compress } from "wawoff2"
 
 const ROOT_DIR = resolve(import.meta.dirname, "..")
@@ -10,11 +9,29 @@ export const DEFAULT_WOFF2_PATH = resolve(ROOT_DIR, "public/HMSymbolVF.woff2")
 export const DEFAULT_OUTPUT_PATH = resolve(ROOT_DIR, "public/symbols.json")
 export const DEFAULT_OVERRIDES_PATH = resolve(ROOT_DIR, "src/overrides.json")
 
+export const UPSTREAM_OWNER = "openharmony"
+export const UPSTREAM_REPO = "global_system_resources"
+export const UPSTREAM_REF = "master"
+export const UPSTREAM_SYMBOL_JSON_URL = `https://raw.atomgit.com/${UPSTREAM_OWNER}/${UPSTREAM_REPO}/raw/${UPSTREAM_REF}/systemres/main/resources/base/element/symbol.json`
+
+export const REQUEST_HEADERS: Record<string, string> = {
+  "User-Agent": "hm-symbol-sync/1.0",
+}
+
 export interface SymbolRecord {
   name: string
-  unicode_hex: string
+  value: string
   character: string
   aliases: string[]
+}
+
+export interface UpstreamSymbolItem {
+  name?: string
+  value?: string
+}
+
+export interface UpstreamSymbolPayload {
+  symbol?: UpstreamSymbolItem[]
 }
 
 interface AliasOverride {
@@ -23,27 +40,35 @@ interface AliasOverride {
 }
 
 export interface ExtractSymbolsOptions {
-  fontPath?: string
+  symbolJsonUrl?: string
+  upstream?: UpstreamSymbolPayload
   outputPath?: string
   overridesPath?: string
-  sha256?: string
+  dryRun?: boolean
 }
 
-interface FontCmapTable {
-  glyphIndexMap?: Record<string, number>
+export function sha256Hex(data: Buffer | string): string {
+  return createHash("sha256").update(data).digest("hex")
 }
 
-interface ParsedFont {
-  tables?: {
-    cmap?: FontCmapTable
+export async function fetchUpstreamSymbolJson(
+  url = UPSTREAM_SYMBOL_JSON_URL
+): Promise<UpstreamSymbolPayload> {
+  const res = await fetch(url, { headers: REQUEST_HEADERS })
+  if (!res.ok) {
+    throw new Error(
+      `Failed to fetch upstream symbol.json (${res.status} ${res.statusText}): ${url}`
+    )
   }
-  glyphs: {
-    get: (index: number) => { name?: string } | undefined
-  }
-}
 
-export function sha256Hex(buffer: Buffer): string {
-  return createHash("sha256").update(buffer).digest("hex")
+  const data = (await res.json()) as UpstreamSymbolPayload
+  if (!Array.isArray(data?.symbol)) {
+    throw new Error(
+      `Unexpected format in upstream symbol.json: missing "symbol" array`
+    )
+  }
+
+  return data
 }
 
 function loadAliasesMap(overridesPath: string): Map<string, string[]> {
@@ -69,56 +94,106 @@ function loadAliasesMap(overridesPath: string): Map<string, string[]> {
   return aliasesMap
 }
 
-export function extractSymbols({
-  fontPath = DEFAULT_FONT_PATH,
-  outputPath = DEFAULT_OUTPUT_PATH,
-  overridesPath = DEFAULT_OVERRIDES_PATH,
-  sha256,
-}: ExtractSymbolsOptions = {}): { count: number; sha256: string } {
-  const buffer = readFileSync(fontPath)
-  const digest = sha256 ?? sha256Hex(buffer)
-  const arrayBuffer = buffer.buffer.slice(
-    buffer.byteOffset,
-    buffer.byteOffset + buffer.byteLength
-  )
-  const font = opentype.parse(arrayBuffer) as unknown as ParsedFont
-  const cmap = font.tables?.cmap?.glyphIndexMap
-
-  if (!cmap) {
-    throw new Error(`No cmap glyphIndexMap found in ${fontPath}`)
+export function buildSymbols(
+  upstream: UpstreamSymbolPayload,
+  overridesPath = DEFAULT_OVERRIDES_PATH
+): { symbols: SymbolRecord[]; mergedLegacyCount: number } {
+  const items = upstream.symbol
+  if (!Array.isArray(items)) {
+    throw new Error('Upstream symbol payload is missing "symbol" array')
   }
 
   const aliasesMap = loadAliasesMap(overridesPath)
+  const namesByCodePoint = new Map<number, string[]>()
+
+  for (const entry of items) {
+    const name = entry?.name?.trim()
+    const rawValue = entry?.value?.trim()
+    if (!name || !rawValue) continue
+
+    const codePoint = Number.parseInt(rawValue, 16)
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
+      continue
+    }
+
+    const existing = namesByCodePoint.get(codePoint)
+    if (existing) {
+      if (!existing.includes(name)) {
+        existing.push(name)
+      }
+    } else {
+      namesByCodePoint.set(codePoint, [name])
+    }
+  }
+
+  const sortedCodePoints = [...namesByCodePoint.keys()].sort((a, b) => a - b)
   const symbols: SymbolRecord[] = []
-  const codePoints = Object.keys(cmap)
-    .map(Number)
-    .sort((a, b) => a - b)
+  let mergedLegacyCount = 0
 
-  for (const codePoint of codePoints) {
-    // Skip control chars, DEL, and non-icon whitespace glyphs (e.g. U+0020 / U+00A0).
-    if (codePoint <= 31 || codePoint === 127) continue
+  for (const codePoint of sortedCodePoints) {
+    const names = namesByCodePoint.get(codePoint)!
+    // Upstream symbol.json is append-only for resource ID compatibility,
+    // so the last entry sharing a code point is the newest canonical name
+    // and earlier entries are legacy compatible names.
+    const primaryName = names[names.length - 1]
+    const legacyNames = names.slice(0, -1)
+    mergedLegacyCount += legacyNames.length
 
-    const glyphIndex = cmap[String(codePoint)]
-    const glyph = font.glyphs.get(glyphIndex)
-    const name = glyph?.name
-
-    if (!name || name === "space" || name === ".notdef") continue
+    const aliasSet = new Set<string>()
+    for (const legacyName of legacyNames) {
+      if (legacyName !== primaryName) {
+        aliasSet.add(legacyName)
+      }
+    }
+    for (const candidateName of [primaryName, ...legacyNames]) {
+      for (const alias of aliasesMap.get(candidateName) ?? []) {
+        if (alias !== primaryName) {
+          aliasSet.add(alias)
+        }
+      }
+    }
 
     const hex = codePoint.toString(16).toUpperCase().padStart(4, "0")
     symbols.push({
-      name,
-      unicode_hex: `U+${hex}`,
+      name: primaryName,
+      value: `0x${hex}`,
       character: String.fromCodePoint(codePoint),
-      aliases: aliasesMap.get(name) ?? [],
+      aliases: [...aliasSet],
     })
   }
 
-  writeFileSync(outputPath, `${JSON.stringify(symbols, null, 2)}\n`, "utf8")
+  return { symbols, mergedLegacyCount }
+}
+
+export async function extractSymbols({
+  symbolJsonUrl = UPSTREAM_SYMBOL_JSON_URL,
+  upstream,
+  outputPath = DEFAULT_OUTPUT_PATH,
+  overridesPath = DEFAULT_OVERRIDES_PATH,
+  dryRun = false,
+}: ExtractSymbolsOptions = {}): Promise<{
+  count: number
+  changed: boolean
+  mergedLegacyCount: number
+}> {
+  const payload = upstream ?? (await fetchUpstreamSymbolJson(symbolJsonUrl))
+  const { symbols, mergedLegacyCount } = buildSymbols(payload, overridesPath)
+  const serialized = `${JSON.stringify(symbols, null, 2)}\n`
+  const previous = existsSync(outputPath)
+    ? readFileSync(outputPath, "utf8")
+    : null
+  const changed = previous !== serialized
+
+  if (!dryRun && (changed || previous === null)) {
+    writeFileSync(outputPath, serialized, "utf8")
+  }
+
+  const withAliasesCount = symbols.filter((s) => s.aliases.length > 0).length
   console.log(
-    `Extracted ${symbols.length} symbols (${aliasesMap.size} with aliases) -> ${outputPath} (sha256: ${digest.slice(0, 12)})`
+    `Generated ${symbols.length} symbols (${withAliasesCount} with aliases, ${mergedLegacyCount} legacy names merged) -> ${outputPath}${dryRun ? " (dry-run)" : ""}`
   )
 
-  return { count: symbols.length, sha256: digest }
+  return { count: symbols.length, changed, mergedLegacyCount }
 }
 
 export async function buildWoff2(
@@ -136,6 +211,6 @@ export async function buildWoff2(
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  extractSymbols()
+  await extractSymbols()
   await buildWoff2()
 }

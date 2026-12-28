@@ -6,24 +6,22 @@ import {
 } from "node:fs"
 import {
   DEFAULT_FONT_PATH,
-  DEFAULT_OUTPUT_PATH,
   DEFAULT_WOFF2_PATH,
+  REQUEST_HEADERS,
+  UPSTREAM_OWNER,
+  UPSTREAM_REF,
+  UPSTREAM_REPO,
+  UPSTREAM_SYMBOL_JSON_URL,
   buildWoff2,
   extractSymbols,
+  fetchUpstreamSymbolJson,
   sha256Hex,
 } from "./extract-symbols.ts"
 
-const OWNER = "openharmony"
-const REPO = "global_system_resources"
-const REF = "master"
-const FILE_PATH = "fonts/HMSymbolVF.ttf"
+const FONT_FILE_PATH = "fonts/HMSymbolVF.ttf"
 
-const CONTENTS_API_URL = `https://atomgit.com/api/v5/repos/${OWNER}/${REPO}/contents/${FILE_PATH}?ref=${REF}`
-const LFS_BATCH_URL = `https://atomgit.com/${OWNER}/${REPO}.git/info/lfs/objects/batch`
-
-const REQUEST_HEADERS: Record<string, string> = {
-  "User-Agent": "hm-symbol-sync/1.0",
-}
+const CONTENTS_API_URL = `https://atomgit.com/api/v5/repos/${UPSTREAM_OWNER}/${UPSTREAM_REPO}/contents/${FONT_FILE_PATH}?ref=${UPSTREAM_REF}`
+const LFS_BATCH_URL = `https://atomgit.com/${UPSTREAM_OWNER}/${UPSTREAM_REPO}.git/info/lfs/objects/batch`
 
 interface LfsPointer {
   oid: string
@@ -122,8 +120,13 @@ async function main(): Promise<void> {
   const checkOnly = process.argv.includes("--check")
   const forceExtract = process.argv.includes("--force-extract")
 
-  console.log(`Checking upstream: ${CONTENTS_API_URL}`)
-  const meta = await fetchUpstreamMeta()
+  console.log(`Checking upstream font: ${CONTENTS_API_URL}`)
+  console.log(`Checking upstream symbols: ${UPSTREAM_SYMBOL_JSON_URL}`)
+
+  const [meta, upstreamSymbols] = await Promise.all([
+    fetchUpstreamMeta(),
+    fetchUpstreamSymbolJson(),
+  ])
 
   if (!meta.content || meta.encoding !== "base64") {
     throw new Error("Unexpected response format from AtomGit Contents API")
@@ -137,59 +140,72 @@ async function main(): Promise<void> {
     : null
 
   const remoteDigest = pointer ? pointer.oid : sha256Hex(decodedContent)
-  const needsDownload = localDigest !== remoteDigest
+  const fontNeedsUpdate = localDigest !== remoteDigest
 
-  console.log(`Local  sha256: ${localDigest ?? "(missing)"}`)
-  console.log(`Remote sha256: ${remoteDigest}`)
+  console.log(`Local  ttf sha256: ${localDigest ?? "(missing)"}`)
+  console.log(`Remote ttf sha256: ${remoteDigest}`)
 
-  if (!needsDownload) {
-    console.log("HMSymbolVF.ttf is already up to date.")
-    writeGithubOutput("updated", "false")
+  const previewResult = await extractSymbols({
+    upstream: upstreamSymbols,
+    dryRun: true,
+  })
+  const symbolsNeedUpdate = previewResult.changed
+  const hasUpdate = fontNeedsUpdate || symbolsNeedUpdate
+
+  if (checkOnly) {
+    console.log(
+      hasUpdate
+        ? `Update available (font: ${fontNeedsUpdate}, symbols: ${symbolsNeedUpdate}; check-only mode).`
+        : "Font and symbols are already up to date."
+    )
+    writeGithubOutput("updated", String(hasUpdate))
     writeGithubOutput("sha256", remoteDigest)
+    writeGithubOutput("count", String(previewResult.count))
+    return
+  }
 
-    if (forceExtract || !existsSync(DEFAULT_OUTPUT_PATH)) {
-      extractSymbols({ sha256: localDigest ?? undefined })
+  if (fontNeedsUpdate) {
+    let fontBuffer: Buffer
+    if (pointer) {
+      console.log(`Resolving Git LFS object (${pointer.size} bytes)...`)
+      const downloadUrl = await fetchLfsDownloadUrl(pointer.oid, pointer.size)
+      console.log("Downloading HMSymbolVF.ttf from Git LFS...")
+      fontBuffer = await downloadBuffer(downloadUrl)
+    } else {
+      fontBuffer = decodedContent
     }
+
+    const actualDigest = sha256Hex(fontBuffer)
+    if (actualDigest !== remoteDigest) {
+      throw new Error(
+        `SHA-256 mismatch after download: expected ${remoteDigest}, got ${actualDigest}`
+      )
+    }
+
+    writeFileSync(DEFAULT_FONT_PATH, fontBuffer)
+    console.log(
+      `Updated ${DEFAULT_FONT_PATH} (${fontBuffer.length} bytes, sha256: ${actualDigest})`
+    )
+    await buildWoff2()
+  } else {
+    console.log("HMSymbolVF.ttf is already up to date.")
     if (forceExtract || !existsSync(DEFAULT_WOFF2_PATH)) {
       await buildWoff2()
     }
-    return
   }
 
-  if (checkOnly) {
-    console.log("Update available (check-only mode, skipping download).")
-    writeGithubOutput("updated", "true")
-    writeGithubOutput("sha256", remoteDigest)
-    return
+  const symbolResult =
+    symbolsNeedUpdate || forceExtract
+      ? await extractSymbols({ upstream: upstreamSymbols })
+      : previewResult
+
+  if (!hasUpdate) {
+    console.log("Font and symbols are already up to date.")
   }
 
-  let fontBuffer: Buffer
-  if (pointer) {
-    console.log(`Resolving Git LFS object (${pointer.size} bytes)...`)
-    const downloadUrl = await fetchLfsDownloadUrl(pointer.oid, pointer.size)
-    console.log("Downloading HMSymbolVF.ttf from Git LFS...")
-    fontBuffer = await downloadBuffer(downloadUrl)
-  } else {
-    fontBuffer = decodedContent
-  }
-
-  const actualDigest = sha256Hex(fontBuffer)
-  if (actualDigest !== remoteDigest) {
-    throw new Error(
-      `SHA-256 mismatch after download: expected ${remoteDigest}, got ${actualDigest}`
-    )
-  }
-
-  writeFileSync(DEFAULT_FONT_PATH, fontBuffer)
-  console.log(
-    `Updated ${DEFAULT_FONT_PATH} (${fontBuffer.length} bytes, sha256: ${actualDigest})`
-  )
-
-  const payload = extractSymbols({ sha256: actualDigest })
-  await buildWoff2()
-  writeGithubOutput("updated", "true")
-  writeGithubOutput("sha256", actualDigest)
-  writeGithubOutput("count", String(payload.count))
+  writeGithubOutput("updated", String(hasUpdate))
+  writeGithubOutput("sha256", remoteDigest)
+  writeGithubOutput("count", String(symbolResult.count))
 }
 
 main().catch((err: unknown) => {

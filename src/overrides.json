@@ -104,22 +104,6 @@
     "aliases": ["settings_fill", "gear_fill"]
   },
   {
-    "name": "gearshape_small",
-    "aliases": ["settings_small"]
-  },
-  {
-    "name": "gearshape_large",
-    "aliases": ["settings_large"]
-  },
-  {
-    "name": "gearshape_fill_small",
-    "aliases": ["settings_fill_small"]
-  },
-  {
-    "name": "gearshape_fill_large",
-    "aliases": ["settings_fill_large"]
-  },
-  {
     "name": "trash",
     "aliases": ["delete", "remove"]
   },
@@ -197,11 +181,11 @@
   },
   {
     "name": "message",
-    "aliases": ["chat", "message"]
+    "aliases": ["chat"]
   },
   {
     "name": "message_fill",
-    "aliases": ["chat_fill", "message_fill"]
+    "aliases": ["chat_fill"]
   },
   {
     "name": "message_on_message",
@@ -238,14 +222,6 @@
   {
     "name": "heart_slash",
     "aliases": ["unlike", "dislike"]
-  },
-  {
-    "name": "heart_gap",
-    "aliases": ["heart_outline"]
-  },
-  {
-    "name": "heart_gap_fill",
-    "aliases": ["heart_outline_fill"]
   },
   {
     "name": "heart_circle_fill",

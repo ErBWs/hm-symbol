@@ -1,6 +1,6 @@
 export interface SymbolEntry {
   name: string
-  unicode_hex: string
+  value: string
   character: string
   aliases: string[]
 }

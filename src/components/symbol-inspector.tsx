@@ -81,13 +81,14 @@ export function SymbolInspector({
   const activeHex = previewColor ?? defaultHex
   const [hexDraft, setHexDraft] = useState<string | null>(null)
 
+  const unicodeValue = symbol.value.replace(/^0x/i, "U+")
   const arktsSnippet = `$r('sys.symbol.${symbol.name}')`
   const cangjieSnippet = `@r(sys.symbol.${symbol.name})`
   const snippets = [
     { key: "name", label: "名称", value: symbol.name },
     { key: "arkts", label: "ArkTS", value: arktsSnippet },
     { key: "cangjie", label: "Cangjie", value: cangjieSnippet },
-    { key: "unicode", label: "Unicode", value: symbol.unicode_hex },
+    { key: "unicode", label: "Unicode", value: unicodeValue },
   ]
 
   const sizeIndex = SIZE_OPTIONS.indexOf(previewSize)
@@ -119,7 +120,7 @@ export function SymbolInspector({
           {symbol.name}
         </SheetTitle>
         <SheetDescription className="font-mono text-xs">
-          {symbol.unicode_hex}
+          {unicodeValue}
         </SheetDescription>
       </SheetHeader>
 
